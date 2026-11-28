@@ -193,12 +193,14 @@
           headers: {
             Authorization: `Bearer ${token}`,
             Accept: "application/vnd.github+json"
-          }
+          },
+          cache: "no-store"
         });
         if (!existingResponse.ok) throw new Error("无法读取仓库中的二维码文件");
         const existing = await existingResponse.json();
         const bytes = new Uint8Array(await selectedBlob.arrayBuffer());
-        const response = await fetch(fileUrl, {
+        const content = bytesToBase64(bytes);
+        const updateFile = (sha) => fetch(fileUrl, {
           method: "PUT",
           headers: {
             Authorization: `Bearer ${token}`,
@@ -207,12 +209,28 @@
           },
           body: JSON.stringify({
             message: "Update consultation QR code",
-            content: bytesToBase64(bytes),
-            sha: existing.sha,
+            content,
+            sha,
             branch
           })
         });
-        const result = await response.json();
+        let response = await updateFile(existing.sha);
+        let result = await response.json();
+        let retriedAfterConflict = false;
+        if (!response.ok && /does not match/i.test(result.message || "")) {
+          const latestResponse = await fetch(`${fileUrl}?ref=${branch}`, {
+            headers: {
+              Authorization: `Bearer ${token}`,
+              Accept: "application/vnd.github+json"
+            },
+            cache: "no-store"
+          });
+          if (!latestResponse.ok) throw new Error("二维码文件已变化，且无法读取最新版本，请刷新后重试");
+          const latest = await latestResponse.json();
+          response = await updateFile(latest.sha);
+          result = await response.json();
+          retriedAfterConflict = true;
+        }
         if (!response.ok) {
           if (response.status === 403 || response.status === 404) {
             throw new Error("Token 没有写入权限：请确认已为 shougongjob/- 授予 Contents write 权限");
@@ -221,7 +239,9 @@
         }
 
         preview.src = `${qrPath}?v=${result.content.sha}`;
-        status.textContent = "已提交到 GitHub，GitHub Pages 部署完成后所有访客会看到新二维码。";
+        status.textContent = retriedAfterConflict
+          ? "二维码文件刚刚有更新，已基于最新版本重新提交。GitHub Pages 部署完成后所有访客会看到新二维码。"
+          : "已提交到 GitHub，GitHub Pages 部署完成后所有访客会看到新二维码。";
       } catch (error) {
         status.textContent = `保存失败：${error.message}`;
         status.className = "status error";
