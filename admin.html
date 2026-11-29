@@ -96,6 +96,9 @@
 
     async function verifyToken() {
       try {
+        if (!/^[\x21-\x7E]+$/.test(token)) {
+          throw new Error("Token 包含非 ASCII 字符或空格，请从 GitHub 重新复制 Personal Access Token。");
+        }
         const repoResponse = await fetch(
           `https://api.github.com/repos/${repoOwner}/${repoName}`,
           {
